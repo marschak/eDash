@@ -10,9 +10,10 @@ manifest=AndroidManifest.xml
 apk=E36-eDash.apk
 export TZ=Europe/Kirov
 build_date="$(date '+%d.%m.%Y %H:%M:%S')"
-version_name="1.1 · $build_date"
+version_name="1.3 · $build_date"
 version_code="$(( $(date +%s) - 1735689600 ))"
 if [[ "${1:-}" == obd2 ]]; then
+  version_name="1.1 · $build_date"
   out="$PWD/build/obd2"
   manifest=AndroidManifest.obd2.xml
   apk=eDash-OBD2.apk
