@@ -1,1 +1,13 @@
+.DS_Store
+.build/
+local.properties
 build/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.log
+*.csv
+.env
+.env.*
+.idea/

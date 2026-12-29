@@ -1,8 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
-: "${USB_SERIAL_SRC:?Set USB_SERIAL_SRC to usb-serial-for-android v3.9.0 source checkout}"
+ANDROID_HOME="${ANDROID_HOME:-$PWD/.build/sdk}"
+USB_SERIAL_SRC="${USB_SERIAL_SRC:-$ANDROID_HOME/usb-serial-for-android-3.9.0}"
+if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -d "$USB_SERIAL_SRC/usbSerialForAndroid/src/main/java" ]]; then
+  echo "Set ANDROID_HOME and USB_SERIAL_SRC as described in README.md" >&2
+  exit 1
+fi
 tools="$ANDROID_HOME/build-tools/35.0.0"
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 out="$PWD/build"
