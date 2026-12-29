@@ -30,9 +30,11 @@ public final class Dashboard extends Activity implements LocationListener {
     private final AtomicBoolean faultRequest = new AtomicBoolean();
     private static final int[][] RAM = BmwMap.RAM;
     private final BmwMap bmw = new BmwMap();
-    private Button mapButton;
+    private Button mapButton, protocol, adapterButton;
     private List<int[]> lastFaults;
-    private final java.util.ArrayDeque<String> capture = new java.util.ArrayDeque<>();
+    private final java.util.ArrayDeque<String> bmwLog = new java.util.ArrayDeque<>();
+    private final java.util.ArrayDeque<String> elmLog = new java.util.ArrayDeque<>();
+    private java.util.ArrayDeque<String> capture;
     private int skin;
     private boolean demo = true, visible;
     private volatile int session;
@@ -102,7 +104,7 @@ public final class Dashboard extends Activity implements LocationListener {
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (!visible || demo) return;
+            if (!visible || demo || obd2) return;
             if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) connect();
             else updateStatus("Нет разрешения на USB");
         }
@@ -110,7 +112,7 @@ public final class Dashboard extends Activity implements LocationListener {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        obd2 = getPackageName().endsWith(".obd2");
+        obd2 = getPreferences(0).getBoolean("obd2", false);
         try {
             buildLabel = "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException error) {
@@ -123,7 +125,7 @@ public final class Dashboard extends Activity implements LocationListener {
         motionSensor = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
         if (motionSensor == null) motionSensor = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         skin = getPreferences(0).getInt("skin", 0);
-        if (!obd2) registerReceiver(usbReceiver, new IntentFilter(USB_PERMISSION));
+        registerReceiver(usbReceiver, new IntentFilter(USB_PERMISSION));
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff101216);
@@ -133,21 +135,43 @@ public final class Dashboard extends Activity implements LocationListener {
         check = button(bar, "CHECK ENGINE", v -> readFaults());
         check.setCompoundDrawablesWithIntrinsicBounds(new EngineIcon(), null, null, null);
         check.setText("CHECK ENGINE");
-        button(bar, obd2 ? "Выбрать ELM327" : "Подключить KKL", v -> {
+        protocol = button(bar, "", v -> chooseProtocol());
+        adapterButton = button(bar, "", v -> {
             if (obd2) chooseElm();
             else if (!demo) connect();
             else changeMode();
         });
         button(bar, "Экспорт CSV", v -> exportCapture());
-        if (!obd2) {
-            bmw.ratio = getPreferences(0).getBoolean("ratio", true);
-            mapButton = button(bar, "Карта " + bmw.title(), v -> showMap());
-        }
+        bmw.ratio = getPreferences(0).getBoolean("ratio", true);
+        mapButton = button(bar, "Карта " + bmw.title(), v -> showMap());
+        updateProtocol();
         root.addView(bar);
         panel = new Panel();
         root.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
         layoutControls();
         setContentView(root);
+    }
+
+    private void updateProtocol() {
+        protocol.setText(obd2 ? "OBD2 ▾" : "BMW ▾");
+        adapterButton.setText(obd2 ? "ELM327" : "USB KKL");
+        mapButton.setVisibility(obd2 ? View.GONE : View.VISIBLE);
+        capture = obd2 ? elmLog : bmwLog;
+    }
+
+    private void chooseProtocol() {
+        new AlertDialog.Builder(this).setTitle("Протокол подключения")
+                .setSingleChoiceItems(new String[]{"BMW · KW71 · USB KKL", "OBD2 · Bluetooth ELM327"},
+                        obd2 ? 1 : 0, (dialog, index) -> {
+                    dialog.dismiss();
+                    if (obd2 == (index == 1)) return;
+                    if (!demo) changeMode();
+                    else stopUsb();
+                    obd2 = index == 1;
+                    getPreferences(0).edit().putBoolean("obd2", obd2).apply();
+                    updateProtocol();
+                    updateStatus("Демонстрационные данные");
+                }).show();
     }
 
     private void showMap() {
@@ -216,7 +240,7 @@ public final class Dashboard extends Activity implements LocationListener {
     }
 
     @Override protected void onDestroy() {
-        if (!obd2) unregisterReceiver(usbReceiver);
+        unregisterReceiver(usbReceiver);
         super.onDestroy();
     }
 
@@ -341,6 +365,7 @@ public final class Dashboard extends Activity implements LocationListener {
 
     private void pollElm(BluetoothDevice device, int token) {
         int[] pids = {0x0c, 0x0d, 0x0c, 5, 0x0d, 0x11, 0x0c, 0x14, 0x0d, 0x2f};
+        Thread owner = Thread.currentThread();
         try (BluetoothSocket socket = device.createRfcommSocketToServiceRecord(SPP)) {
             elmSocket = socket;
             if (session != token) return;
@@ -395,6 +420,7 @@ public final class Dashboard extends Activity implements LocationListener {
         } finally {
             elmSocket = null;
             ui.post(() -> {
+                if (worker != owner) return;
                 worker = null;
                 if (session != token && visible && !demo) connect();
             });

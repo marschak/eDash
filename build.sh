@@ -11,17 +11,11 @@ tools="$ANDROID_HOME/build-tools/35.0.0"
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 out="$PWD/build"
 manifest=AndroidManifest.xml
-apk=E36-eDash.apk
+apk=eDash.apk
 export TZ=Europe/Kirov
 build_date="$(date '+%d.%m.%Y %H:%M:%S')"
-version_name="1.3 · $build_date"
+version_name="2.0 · $build_date"
 version_code="$(( $(date +%s) - 1735689600 ))"
-if [[ "${1:-}" == obd2 ]]; then
-  version_name="1.1 · $build_date"
-  out="$PWD/build/obd2"
-  manifest=AndroidManifest.obd2.xml
-  apk=eDash-OBD2.apk
-fi
 mkdir -p "$out/classes" "$out/dex" "$out/compile-only/androidx/annotation"
 cat > "$out/compile-only/androidx/annotation/IntDef.java" <<'JAVA'
 package androidx.annotation;
