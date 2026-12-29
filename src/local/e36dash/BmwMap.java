@@ -118,6 +118,7 @@ final class BmwMap {
 
     private final HashMap<Integer,Double> values = new HashMap<>();
     private final HashMap<Integer,Long> times = new HashMap<>();
+    boolean updated(int key,long t) { return times.getOrDefault(key,-1L)==t; }
     void clear() { values.clear(); times.clear(); }
     private void put(int key, double value, long time) {
         values.put(key,value);
@@ -135,6 +136,8 @@ final class BmwMap {
         if (b.length!=addr[2]+1 || b[0]!=0xfe) return;
         int key=addr[0]*256+addr[1];
         switch(key) {
+            case 0xcf: put(key,b[1]*40,t); break;
+            case 0x188b: put(key,b[1]*10,t); break;
             case 0xc0: put(0xcf,b[16]*40,t); put(0xcc,b[13]*0.39216,t); break;
             case 0xd0:
                 put(0xd3,b[4]*0.65-33,t); put(0xd5,b[6]*0.05,t);
@@ -150,7 +153,7 @@ final class BmwMap {
     }
     int rpm(long now) {
         int key=ratio?0xcf:0x188b;
-        return now-times.getOrDefault(key,-10000L)<8000 ? values.get(key).intValue() : -1;
+        return now-times.getOrDefault(key,-10000L)<2000 ? values.get(key).intValue() : -1;
     }
     double value(int key, long now) {
         return now-times.getOrDefault(key,-10000L)<8000 ? values.get(key) : Double.NaN;

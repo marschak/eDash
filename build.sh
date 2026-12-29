@@ -14,7 +14,7 @@ manifest=AndroidManifest.xml
 apk=eDash.apk
 export TZ=Europe/Kirov
 build_date="$(date '+%d.%m.%Y %H:%M:%S')"
-version_name="2.0 · $build_date"
+version_name="2.1 · $build_date"
 version_code="$(( $(date +%s) - 1735689600 ))"
 mkdir -p "$out/classes" "$out/dex" "$out/compile-only/androidx/annotation"
 cat > "$out/compile-only/androidx/annotation/IntDef.java" <<'JAVA'

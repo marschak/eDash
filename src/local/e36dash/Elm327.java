@@ -34,6 +34,10 @@ final class Elm327 {
             int[] more = pid(0x20, 4);
             if (more != null) rememberSupported(0x20, more);
         }
+        if (supports(0x40)) {
+            int[] more = pid(0x40, 4);
+            if (more != null) rememberSupported(0x40, more);
+        }
         // 0x32 times 4 ms. Adaptive timing can finish sooner.
         command("ATST32");
         String protocol = command("ATDPN").trim();

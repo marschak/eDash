@@ -46,7 +46,8 @@ final class Clusters {
     }
 
     boolean draw(Canvas canvas,int skin,long now,int session,boolean demo,boolean obd,boolean ratio,
-                 String status,int reading,String kmh,String units,double water,double extra,double control,double aux,double g) {
+                 String status,int reading,String kmh,String units,double water,double extra,String[] fields,String[] readings,double aux,double g) {
+        chartLabel=format(extra,ratio?"%.0f °C":"%.2f В");
         theme=skin;
         revLabel=reading<0?"—":Integer.toString(reading);
         velocity=kmh;
@@ -73,13 +74,8 @@ final class Clusters {
             sensor[head]=ratio?clamp((extra+20)/120):clamp(extra/1.3);
             head=(head+1)%revs.length;
         }
-        names[1]=ratio?"Воздух":"Лямбда";
-        names[2]=ratio?"Зажигание":"Дроссель";
-        names[3]=obd?"Топливо":ratio?"Нагрузка":"Сеть";
-        values[0]=format(water,"%.0f °C");
-        values[1]=format(extra,ratio?"%.0f °C":"%.2f В");
-        values[2]=format(control,ratio?"%.1f°":"%.0f %%");
-        values[3]=format(aux,obd?"%.0f %%":ratio?"%.2f мс":"%.1f В");
+        System.arraycopy(fields,0,names,0,4);
+        System.arraycopy(readings,0,values,0,4);
         int accent=skin<8?LIME:skin<12?BLUE:WHITE;
         text(canvas,(demo?"ДЕМО":"АВТО")+"   /   "+(obd?"OBD2":"E36"),94,19,14,accent);
         text(canvas,status,420,19,13,GREY,435);
@@ -97,7 +93,7 @@ final class Clusters {
         for(int i=0;i<4;i++) {
             int x=105+210*i;
             text(canvas,names[i],x,271,14,GREY);
-            text(canvas,values[i],x,308,34,WHITE);
+            text(canvas,values[i],x,308,34,WHITE,196);
             if(i>0) line(canvas,x-105,264,x-105,306,1,DARK);
         }
         return demo || rpm!=target || speed!=road;
@@ -342,12 +338,14 @@ final class Clusters {
         }
         text(c,""+max,x+sign*22,64,14,left?RED:WHITE);
         text(c,""+min,x+sign*22,232,14,GREY);
-        text(c,left?"°C":names[3],x+sign*41,149,14,GREY,65);
+        text(c,left?"°C":gaugeLabel,x+sign*41,149,14,GREY,65);
     }
 
+    private String gaugeLabel,chartLabel;
     private void audi(Canvas c,double water,double aux,boolean obd,boolean ratio) {
         boolean rs=theme==12;
         sideGauge(c,true,water,50,130);
+        gaugeLabel=obd?"Топливо":ratio?"Нагрузка":"Сеть";
         sideGauge(c,false,aux,obd||ratio?0:10,obd?100:ratio?15:16);
         ZonedDateTime time=ZonedDateTime.now();
         int center=rs?178:420;
@@ -363,9 +361,9 @@ final class Clusters {
             gauge(c,rpm/8000,8,1,20,WHITE,-20);
             number(c,482,158,68,false,163);
             text(c,revLabel+" об/мин",482,218,23,WHITE,178);
-            text(c,names[1],679,88,17,WHITE);
+            text(c,ratio?"Воздух":"Лямбда",679,88,17,WHITE);
             chart(c,sensor,612,102,134,73,WHITE);
-            text(c,values[1],679,209,24,WHITE,141);
+            text(c,chartLabel,679,209,24,WHITE,141);
         } else {
             car(c,1,205,101,108);
             car(c,2,635,100,162);

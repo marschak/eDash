@@ -30,12 +30,31 @@ public final class Dashboard extends Activity implements LocationListener {
     private final AtomicBoolean faultRequest = new AtomicBoolean();
     private static final int[][] RAM = BmwMap.RAM;
     private final BmwMap bmw = new BmwMap();
-    private Button mapButton, protocol, adapterButton;
+    private Button adapterButton;
     private List<int[]> lastFaults;
     private final java.util.ArrayDeque<String> bmwLog = new java.util.ArrayDeque<>();
     private final java.util.ArrayDeque<String> elmLog = new java.util.ArrayDeque<>();
     private java.util.ArrayDeque<String> capture;
     private int skin;
+    private final boolean[] shortRead={true,true};
+    private final Runnable checkpoint = () -> saveCapture();
+
+    private void saveCapture() {
+        ui.removeCallbacks(checkpoint);
+        if(capture!=null && !capture.isEmpty())
+            getSharedPreferences("history",0).edit().putString(obd2?"elm":"bmw",String.join("\n",capture)).apply();
+    }
+
+    private void restoreCapture(String key,java.util.ArrayDeque<String> log) {
+        String data=getSharedPreferences("history",0).getString(key,"");
+        if(!data.isEmpty()) java.util.Collections.addAll(log,data.split("\n"));
+    }
+
+    private void appendRecord(String row) {
+        if(capture.size()>=10000) capture.removeFirst();
+        capture.addLast(row);
+        if(!ui.hasCallbacks(checkpoint)) ui.postDelayed(checkpoint,15000);
+    }
     private boolean demo = true, visible;
     private volatile int session;
     private Thread worker;
@@ -44,7 +63,7 @@ public final class Dashboard extends Activity implements LocationListener {
     private String status = "Демонстрационные данные";
     private Panel panel;
     private LinearLayout root, bar;
-    private Button mode, check;
+    private Button check;
     private LocationManager gps;
 
     private SensorManager sensors;
@@ -112,6 +131,8 @@ public final class Dashboard extends Activity implements LocationListener {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        restoreCapture("elm",elmLog);
+        restoreCapture("bmw",bmwLog);
         obd2 = getPreferences(0).getBoolean("obd2", false);
         try {
             buildLabel = "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -130,32 +151,60 @@ public final class Dashboard extends Activity implements LocationListener {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff101216);
         bar = new LinearLayout(this);
-        mode = button(bar, "Демо", v -> changeMode());
-        button(bar, "Дизайн", v -> chooseSkin());
+        button(bar, "Все параметры", v -> allMetrics());
         check = button(bar, "CHECK ENGINE", v -> readFaults());
         check.setCompoundDrawablesWithIntrinsicBounds(new EngineIcon(), null, null, null);
         check.setText("CHECK ENGINE");
-        protocol = button(bar, "", v -> chooseProtocol());
         adapterButton = button(bar, "", v -> {
             if (obd2) chooseElm();
             else if (!demo) connect();
             else changeMode();
         });
-        button(bar, "Экспорт CSV", v -> exportCapture());
+        ImageButton gear=new ImageButton(this);
+        gear.setImageResource(getResources().getIdentifier("ic_settings", "drawable", getPackageName()));
+        gear.setColorFilter(WHITE);
+        gear.setContentDescription("Настройки");
+        gear.setBackgroundColor(0xff17191c);
+        int size=Math.round(44*getResources().getDisplayMetrics().density);
+        bar.addView(gear,new LinearLayout.LayoutParams(size,size));
+        gear.setOnClickListener(v->settings());
         bmw.ratio = getPreferences(0).getBoolean("ratio", true);
-        mapButton = button(bar, "Карта " + bmw.title(), v -> showMap());
         updateProtocol();
         root.addView(bar);
         panel = new Panel();
         root.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
-        layoutControls();
+        panel.invalidate();
         setContentView(root);
     }
 
+    private void settings() {
+        LinearLayout rows=new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Настройки")
+            .setView(rows).setPositiveButton("Закрыть",null).create();
+        String[] labels={"Дизайн · "+Clusters.NAMES[skin],"Поля",
+            "Протокол · "+(obd2?"OBD2":"BMW"),obd2?"Карта · только BMW":"Карта · "+bmw.title(),
+            demo?"Демо → Авто":"Авто → Демо","Экспорт CSV"};
+        Runnable[] actions={this::chooseSkin,this::configure,this::chooseProtocol,
+            this::showMap,this::changeMode,this::exportCapture};
+        for(int i=0;i<labels.length;i+=2) {
+            LinearLayout row=new LinearLayout(this);
+            rows.addView(row);
+            for(int j=i;j<i+2;j++) {
+                Runnable action=actions[j];
+                Button item=button(row,labels[j],v->{dialog.dismiss();action.run();});
+                item.setBackgroundResource(android.R.drawable.list_selector_background);
+                if(j==3 && obd2) {
+                    item.setEnabled(false);
+                    item.setTextColor(MUTED);
+                }
+            }
+        }
+        dialog.show();
+    }
+
     private void updateProtocol() {
-        protocol.setText(obd2 ? "OBD2 ▾" : "BMW ▾");
         adapterButton.setText(obd2 ? "ELM327" : "USB KKL");
-        mapButton.setVisibility(obd2 ? View.GONE : View.VISIBLE);
         capture = obd2 ? elmLog : bmwLog;
     }
 
@@ -179,9 +228,9 @@ public final class Dashboard extends Activity implements LocationListener {
                 .setTitle("Карта ЭБУ · экспериментально")
                 .setSingleChoiceItems(new String[]{"3.1 Ratio · Bosch 402", "3.31 · DM331K20"},
                     bmw.ratio ? 0 : 1, (d, i) -> {
+                        resetSamples();
                         bmw.ratio = i == 0;
                         getPreferences(0).edit().putBoolean("ratio", bmw.ratio).apply();
-                        mapButton.setText("Карта " + bmw.title());
                         if (!demo) traceUsb(session, "MAP " + bmw.title());
                         panel.invalidate();
                     })
@@ -207,14 +256,17 @@ public final class Dashboard extends Activity implements LocationListener {
     private Button button(LinearLayout bar, String text, View.OnClickListener action) {
         Button button = new Button(this);
         button.setText(text);
-        button.setTextSize(11);
+        button.setAllCaps(false);
+        button.setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        button.setMaxLines(2);
+        button.setIncludeFontPadding(false);
         button.setTextColor(WHITE);
         button.setBackground(new android.graphics.drawable.ColorDrawable(0xff17191c));
         button.setMinHeight(0);
         button.setMinimumHeight(0);
         button.setPadding(8, 0, 8, 0);
         button.setOnClickListener(action);
-        bar.addView(button, new LinearLayout.LayoutParams(0, Math.round(32 * getResources().getDisplayMetrics().density), 1));
+        bar.addView(button, new LinearLayout.LayoutParams(0, Math.round(44 * getResources().getDisplayMetrics().density), 1));
         return button;
     }
 
@@ -246,7 +298,6 @@ public final class Dashboard extends Activity implements LocationListener {
 
     private void changeMode() {
         demo = !demo;
-        mode.setText(demo ? "Демо" : "Авто");
         if (demo) {
             stopMotion();
             gps.removeUpdates(this);
@@ -260,25 +311,113 @@ public final class Dashboard extends Activity implements LocationListener {
         }
     }
 
-    private void layoutControls() {
-        boolean rail = skin == Clusters.RACING;
-        float density = getResources().getDisplayMetrics().density;
-        root.setOrientation(rail ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        bar.setOrientation(rail ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        bar.setLayoutParams(new LinearLayout.LayoutParams(rail ? Math.round(100*density) : -1, rail ? -1 : -2));
-        panel.setLayoutParams(new LinearLayout.LayoutParams(rail ? 0 : -1, rail ? -1 : 0, 1));
-        for (int i=0; i<bar.getChildCount(); i++) {
-            bar.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(rail ? -1 : 0,
-                    rail ? 0 : Math.round(32*density), 1));
+    private final String[] fields = new String[4], readings = new String[4];
+    private final long[] last = new long[257];
+    private final double[] periods = new double[257];
+    private Elm327 detected;
+    private Metrics[] catalog() {
+        return obd2 ? Metrics.OBD : bmw.ratio ? Metrics.RATIO : Metrics.DME;
+    }
+    private String fieldKey(int slot) {
+        return "field."+skin+"."+(obd2?"obd":bmw.title())+"."+slot;
+    }
+    private boolean available(Metrics m) {
+        if (demo || !obd2 || detected == null) return true;
+        return m.id==Metrics.BOOST ? detected.supports(11)&&detected.supports(51) : detected.supports(m.id);
+    }
+    private Metrics selected(int slot) {
+        Metrics[] list=catalog();
+        return list[getPreferences(0).getInt(fieldKey(slot),slot)];
+    }
+    private double value(Metrics m,long now) {
+        if (demo) {
+            double wave=Math.sin(now/1700.0);
+            if (m==catalog()[4]) return (int)(2450+1050*wave);
+            if (m==catalog()[5]) return (int)(72+12*wave);
+            return m.sample;
         }
-        check.setText(rail ? "Ошибки" : "CHECK ENGINE");
+        if (!obd2) {
+            if(m==catalog()[4] && bmw.rpm(now)<0) return Double.NaN;
+            return bmw.value(m.id,now);
+        }
+        if (m.id==Metrics.BOOST) return obdFresh(11)&&obdFresh(51) ?
+                (obdValues[11]-obdValues[51])/100 : Double.NaN;
+        return obdFresh(m.id)?obdValues[m.id]:Double.NaN;
+    }
+    private void configure() {
+        int count=skin<Clusters.FIRST?3:4;
+        String[] labels=new String[count+1];
+        for(int i=0;i<count;i++) labels[i]=(i+1)+"  ·  "+selected(i).name;
+        labels[count]="Сбросить настройки приборки";
+        new AlertDialog.Builder(this).setTitle(Clusters.NAMES[skin]+" · поля")
+            .setItems(labels,(d,slot)->{
+                if(slot==count) {
+                    SharedPreferences.Editor edit=getPreferences(0).edit();
+                    for(int i=0;i<count;i++) edit.remove(fieldKey(i));
+                    edit.apply();
+                    panel.invalidate();
+                    return;
+                }
+                List<String> options=new java.util.ArrayList<>();
+                List<Integer> indices=new java.util.ArrayList<>();
+                Metrics[] list=catalog();
+                for(int i=0;i<list.length;i++) if(available(list[i])) {
+                    options.add(list[i].name+"   "+list[i].display(value(list[i],SystemClock.elapsedRealtime())));
+                    indices.add(i);
+                }
+                new AlertDialog.Builder(this).setTitle("Поле "+(slot+1))
+                    .setItems(options.toArray(new String[0]),(dialog,index)->{
+                        getPreferences(0).edit().putInt(fieldKey(slot),indices.get(index)).apply();
+                        panel.invalidate();
+                        configure();
+                    }).show();
+            }).setPositiveButton("Готово",null).show();
+    }
+    private void sample(int index,long now) {
+        long dt=now-last[index];
+        if(last[index]>0 && dt>0) periods[index]=periods[index]==0?dt:periods[index]*.7+dt*.3;
+        last[index]=now;
+    }
+    private void allMetrics() {
+        TextView list=new TextView(this);
+        list.setPadding(40,12,40,18);
+        list.setTextSize(17);
+        list.setTextColor(WHITE);
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(list);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Все параметры · "+(demo?"Демо":obd2?"OBD2":bmw.title()))
+            .setView(scroll).setNeutralButton("Настроить поля",(d,i)->configure())
+            .setPositiveButton("Закрыть",null).show();
+        list.post(new Runnable(){
+            public void run(){
+                if(!dialog.isShowing()) return;
+                long now=SystemClock.elapsedRealtime();
+                StringBuilder out=new StringBuilder();
+                Metrics[] metrics=catalog();
+                for(int i=0;i<metrics.length;i++){
+                    int k=i==0?4:i==4?0:i;
+                    Metrics m=metrics[k];
+                    if(!available(m)) continue;
+                    double v=value(m,now);
+                    out.append(m.name).append("    ").append(m.display(v));
+                    int index=obd2?(m.id==Metrics.BOOST?11:m.id):k;
+                    if(!demo && !Double.isNaN(v) && periods[index]>0)
+                        out.append(String.format(Locale.FRANCE,"    %.2f Гц",1000/periods[index]));
+                    out.append("\n");
+                }
+                if(!demo && obd2 && detected==null) out.append("Ожидание данных ЭБУ\n");
+                if(!demo && gpsTime>0 && now-gpsTime<4000) out.append("GPS    ").append(Math.round(speed)).append(" км/ч\n");
+                list.setText(out);
+                list.postDelayed(this,200);
+            }
+        });
     }
 
     private void chooseSkin() {
         new AlertDialog.Builder(this).setTitle("Вид приборки")
                 .setSingleChoiceItems(Clusters.NAMES, skin, (dialog, index) -> {
                     skin = index;
-                    layoutControls();
+                    panel.invalidate();
                     getPreferences(0).edit().putInt("skin", skin).apply();
                     panel.invalidate();
                     dialog.dismiss();
@@ -365,6 +504,8 @@ public final class Dashboard extends Activity implements LocationListener {
 
     private void pollElm(BluetoothDevice device, int token) {
         ObdPoll poll = new ObdPoll();
+        int successes=0;
+        boolean retry=false;
         Thread owner = Thread.currentThread();
         try (BluetoothSocket socket = device.createRfcommSocketToServiceRecord(SPP)) {
             elmSocket = socket;
@@ -376,7 +517,7 @@ public final class Dashboard extends Activity implements LocationListener {
             try { socket.connect(); } finally { ui.removeCallbacks(timeout); }
             Elm327 elm = new Elm327(socket);
             elm.initialize();
-            publish(token, () -> updateStatus("ЭБУ на связи · OBD2"));
+            publish(token, () -> { detected=elm; updateStatus("ЭБУ на связи · OBD2"); });
             while (session == token && !Thread.currentThread().isInterrupted()) {
                 if (faultRequest.getAndSet(false)) {
                     String faults = elm.faults();
@@ -390,19 +531,18 @@ public final class Dashboard extends Activity implements LocationListener {
                     Thread.sleep(50);
                     continue;
                 }
-                int[] bytes = elm.pid(pid, pid == 0x0c || pid == 0x14 ? 2 : 1);
+                int[] bytes = elm.pid(pid, Metrics.length(pid));
                 long time = SystemClock.elapsedRealtime();
                 if (bytes == null) poll.noData(pid, time);
+                else if(++successes==10) publish(token,()->retries=0);
                 publish(token, () -> {
                     panel.postInvalidateOnAnimation();
                     if (bytes == null) {
                         obdTimes[pid] = 0;
                         return;
                     }
-                    int a = bytes[0];
-                    obdValues[pid] = pid == 0x0c ? (256 * a + bytes[1]) / 4.0
-                            : pid == 5 ? a - 40 : pid == 0x14 ? a / 200.0
-                            : pid == 0x0d ? a : a * 100.0 / 255;
+                    obdValues[pid] = Metrics.decode(pid,bytes);
+                    sample(pid,time);
                     obdTimes[pid] = time;
                     int[] frame = new int[bytes.length + 1];
                     System.arraycopy(bytes, 0, frame, 1, bytes.length);
@@ -410,7 +550,9 @@ public final class Dashboard extends Activity implements LocationListener {
                 });
             }
         } catch (IOException | RuntimeException error) {
+            retry=error instanceof IOException;
             publish(token, () -> {
+                resetSamples();
                 java.util.Arrays.fill(obdTimes, 0);
                 faultRequest.set(false);
                 updateStatus("ELM327 · " + error.getMessage());
@@ -418,33 +560,29 @@ public final class Dashboard extends Activity implements LocationListener {
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         } finally {
+            final boolean canRetry=retry;
             elmSocket = null;
             ui.post(() -> {
                 if (worker != owner) return;
                 worker = null;
-                if (session != token && visible && !demo) connect();
+                if(!visible || demo) return;
+                if(session!=token) { connect(); return; }
+                if(canRetry && retries<2) {
+                    retries++;
+                    ui.postDelayed(()->{ if(session==token && visible && !demo) connect(); },2500);
+                } else retries=0;
             });
         }
     }
 
     private boolean obdFresh(int pid) {
         return obd2 && obdTimes[pid] != 0
-                && SystemClock.elapsedRealtime() - obdTimes[pid] < 10000;
+                && SystemClock.elapsedRealtime() - obdTimes[pid] < (pid==12?2000:10000);
     }
 
-    private double reading(int pid, int key, long now) {
-        if (!obd2) return bmw.value(key, now);
-        return obdFresh(pid) ? obdValues[pid] : Double.NaN;
-    }
-
-    private String obdMetric(int pid, String format) {
-        if (!obd2) {
-            long now = SystemClock.elapsedRealtime();
-            if (pid == 5) return bmw.metric(bmw.ratio ? 7 : 0xd7, format, now);
-            if (pid == 0x14) return bmw.ratio ? bmw.metric(1, "%.0f °C", now) : bmw.metric(0x129a, format, now);
-            if (pid == 0x11) return bmw.ratio ? bmw.metric(0xb0, "%.1f°", now) : bmw.metric(0xcc, format, now);
-        }
-        return obdFresh(pid) ? String.format(Locale.FRANCE, format, obdValues[pid]) : "—";
+    private void resetSamples() {
+        java.util.Arrays.fill(last,0);
+        java.util.Arrays.fill(periods,0);
     }
 
     private int retries;
@@ -453,8 +591,7 @@ public final class Dashboard extends Activity implements LocationListener {
         long time = SystemClock.elapsedRealtime();
         android.util.Log.i("E36KW71", event);
         publish(token, () -> {
-            if (capture.size() >= 10000) capture.removeFirst();
-            capture.addLast(time + ",#KW71," + event.replace(',', ' ').replace('\n', ' '));
+            appendRecord(time + ",#KW71," + event.replace(',', ' ').replace('\n', ' '));
         });
     }
 
@@ -491,8 +628,11 @@ public final class Dashboard extends Activity implements LocationListener {
     }
 
     private void stopUsb() {
+        saveCapture();
         retries = 0;
         ++session;
+        detected=null;
+        resetSamples();
         BluetoothSocket socket = elmSocket;
         if (socket != null) {
             try { socket.close(); } catch (IOException ignored) {}
@@ -527,6 +667,7 @@ public final class Dashboard extends Activity implements LocationListener {
                 publish(token, () -> updateStatus("ЭБУ на связи · KW71"));
                 BmwMap.PollOrder order = new BmwMap.PollOrder();
                 int successful = 0;
+
                 int total = BmwMap.PollOrder.ADC_COUNT + RAM.length;
                 java.util.BitSet rejected = new java.util.BitSet(total);
                 while (session == token && !Thread.currentThread().isInterrupted()) {
@@ -538,10 +679,14 @@ public final class Dashboard extends Activity implements LocationListener {
                             showBmwFaults();
                         });
                     }
-                    int index = order.next(bmw.ratio, rejected);
+                    boolean ratio=bmw.ratio;
+                    int index = order.next(ratio, rejected);
                     if (index < 0) throw new IOException("Нет доступных каналов");
                     boolean adc = index < BmwMap.PollOrder.ADC_COUNT;
-                    int[] address = adc ? null : RAM[index - BmwMap.PollOrder.ADC_COUNT];
+                    int map=ratio?0:1;
+                    boolean compact=shortRead[map] && index==(ratio?8:10);
+                    int[] address = adc ? null : compact ? (ratio ? new int[]{0,0xcf,1}:new int[]{0x18,0x8b,1})
+                            : RAM[index - BmwMap.PollOrder.ADC_COUNT];
                     String command = adc ? String.format(Locale.ROOT, "08 %02X", index)
                             : String.format(Locale.ROOT, "01 %02X %02X %02X", address[2], address[0], address[1]);
                     List<int[]> blocks;
@@ -549,14 +694,25 @@ public final class Dashboard extends Activity implements LocationListener {
                         blocks = adc ? link.exchange(8, index)
                                 : link.exchange(1, address[2], address[0], address[1]);
                     } catch (Kw71.Rejected error) {
+                        if(compact) {
+                            shortRead[map]=false;
+                            traceUsb(token,"RPM fallback "+command);
+                            continue;
+                        }
                         rejected.set(index);
                         traceUsb(token, "UNSUPPORTED " + command);
                         continue;
                     } catch (IOException error) {
+                        if(compact) shortRead[map]=false;
                         traceUsb(token, "REQUEST " + command + " FAILED");
                         throw error;
                     }
                     int[] block = blocks.isEmpty() ? new int[0] : blocks.get(0);
+                    if(compact && (block.length!=2 || block[0]!=0xfe)) {
+                        shortRead[map]=false;
+                        traceUsb(token,"RPM invalid "+command);
+                        continue;
+                    }
                     int reading = block.length == 3 && block[0] == 0xfb ? (block[1] << 8) | block[2] : -1;
                     long timestamp = SystemClock.elapsedRealtime();
                     boolean stable = ++successful == total;
@@ -565,6 +721,12 @@ public final class Dashboard extends Activity implements LocationListener {
                         if (adc) {
                             bmw.adc(index, reading, timestamp);
                         } else bmw.ram(address, block, timestamp);
+                        if (ratio==bmw.ratio) {
+                            Metrics[] metrics=catalog();
+                            for(int k=0;k<metrics.length;k++)
+                                if(bmw.updated(metrics[k].id,timestamp)) sample(k,timestamp);
+                            panel.postInvalidateOnAnimation();
+                        }
                         if (block.length > 1) recordFrame(timestamp, command, block);
                     });
                     Thread.sleep(10);
@@ -576,6 +738,7 @@ public final class Dashboard extends Activity implements LocationListener {
             retry = error instanceof IOException;
             traceUsb(token, "FAIL " + error);
             publish(token, () -> {
+                resetSamples();
                 bmw.clear();
                 faultRequest.set(false);
                 String detail = error.getMessage();
@@ -610,8 +773,7 @@ public final class Dashboard extends Activity implements LocationListener {
             if (i > 1) hex.append(' ');
             hex.append(String.format(Locale.ROOT, "%02X", block[i]));
         }
-        if (capture.size() >= 10000) capture.removeFirst();
-        capture.addLast(timestamp + "," + command + "," + hex);
+        appendRecord(timestamp + "," + command + "," + hex);
     }
 
     private String pendingCsv;
@@ -668,9 +830,9 @@ public final class Dashboard extends Activity implements LocationListener {
         new AlertDialog.Builder(this).setTitle("Ошибки · " + bmw.title())
             .setMessage(formatFaults(lastFaults))
             .setNeutralButton(bmw.ratio ? "Карта 3.31" : "Карта 3.1 Ratio", (d, i) -> {
+                resetSamples();
                 bmw.ratio = !bmw.ratio;
                 getPreferences(0).edit().putBoolean("ratio", bmw.ratio).apply();
-                mapButton.setText("Карта " + bmw.title());
                 showBmwFaults();
             }).setPositiveButton("Закрыть", null).show();
     }
@@ -771,19 +933,21 @@ public final class Dashboard extends Activity implements LocationListener {
                     : obdFresh(0x0d) ? Long.toString(Math.round(obdValues[0x0d]))
                     : gpsTime > 0 && SystemClock.elapsedRealtime() - gpsTime < 4000
                     ? Long.toString(Math.round(speed)) : "—";
+            long now=SystemClock.elapsedRealtime();
+            for(int i=0;i<4;i++){
+                Metrics m=selected(i);
+                fields[i]=m.name;
+                readings[i]=m.display(value(m,now));
+            }
             if (skin >= Clusters.FIRST && skin < Clusters.NAMES.length) {
-                long now = SystemClock.elapsedRealtime();
-                boolean ratio = !demo && !obd2 && bmw.ratio;
-                double coolant = demo ? 87 : reading(5, ratio ? 7 : 0xd7, now);
-                double extra = demo ? 0.45 + 0.14 * Math.sin(now / 310.0)
-                        : reading(0x14, ratio ? 1 : 0x129a, now);
-                double control = demo ? 24 + 11 * wave : reading(0x11, ratio ? 0xb0 : 0xcc, now);
-                double aux = demo ? (obd2 ? 62 : 13.9) : ratio ? bmw.value(0xd5, now)
-                        : reading(0x2f, 0xd8, now);
+                boolean ratio = !obd2 && bmw.ratio;
+                double coolant=value(catalog()[0],now);
+                double extra=value(catalog()[1],now);
+                double aux=value(catalog()[3],now);
                 c.drawColor(Color.BLACK);
                 boolean active = motionTime != 0 && SystemClock.elapsedRealtimeNanos() - motionTime < 1_000_000_000L;
                 if (themes.draw(c, skin, now, session, demo, obd2, ratio, status, rpm,
-                        speedLabel, speedUnit(speedLabel), coolant, extra, control, aux,
+                        speedLabel, speedUnit(speedLabel), coolant, extra, fields, readings, aux,
                         demo ? Math.abs(wave)*.62 : active ? accelerationG : Double.NaN)) {
                     postInvalidateOnAnimation();
                 }
@@ -862,9 +1026,7 @@ public final class Dashboard extends Activity implements LocationListener {
                 c.drawLine(280, 245, 280, 295, p);
                 c.drawLine(560, 245, 560, 295, p);
             }
-            metric(c, 140, "Температура ОЖ", demo ? "87 °C" : obdMetric(5, "%.0f °C"));
-            metric(c, 420, (!demo && !obd2 && bmw.ratio ? "Воздух" : "Лямбда"), demo ? String.format(Locale.FRANCE, "%.2f В", 0.45 + wave * 0.14) : obdMetric(0x14, "%.2f В"));
-            metric(c, 700, (!demo && !obd2 && bmw.ratio ? "Зажигание" : "Дроссель"), demo ? (int)(24 + wave * 11) + " %" : obdMetric(0x11, "%.0f %%"));
+            for(int i=0;i<3;i++) metric(c,140+280*i,fields[i],readings[i]);
             c.restore();
         }
 
@@ -873,10 +1035,7 @@ public final class Dashboard extends Activity implements LocationListener {
             int ice = 0xffb4e3ff;
             int accent = skin == 3 ? AMBER : skin == 4 ? cyan : ice;
             String rpmLabel = rpm < 0 ? "—" : Integer.toString(rpm);
-            String[] names = {"Температура ОЖ", (!demo && !obd2 && bmw.ratio ? "Воздух" : "Лямбда"), (!demo && !obd2 && bmw.ratio ? "Зажигание" : "Дроссель")};
-            String[] values = demo ? new String[]{"87 °C",
-                    String.format(Locale.FRANCE, "%.2f В", 0.45 + wave * 0.14),
-                    (int)(24 + wave * 11) + " %"} : new String[]{obdMetric(5, "%.0f °C"), obdMetric(0x14, "%.2f В"), obdMetric(0x11, "%.0f %%")};
+            String[] names=fields, values=readings;
             if (skin == 3) {
                 int speedValue = speedLabel.equals("—") ? -1 : Integer.parseInt(speedLabel);
                 dial(c, 131, speedValue, 240, 6, speedLabel, speedUnit(speedLabel));
@@ -907,8 +1066,8 @@ public final class Dashboard extends Activity implements LocationListener {
                 int right = skin == 5 ? 485 : 811;
                 p.setColor(0xff313b43);
                 c.drawRect(left, y + 29, right, y + 30, p);
-                label(c, names[row], left + (skin == 4 ? 57 : 65), y, 15, MUTED);
-                label(c, values[row], right - 52, y + 15, 27, accent);
+                label(c, names[row], left + (skin == 4 ? 57 : 65), y-10, 14, MUTED);
+                label(c, values[row], right - 65, y + 16, 22, accent);
                 if (skin == 5) drawTrace(c, row, y, accent);
             }
         }
