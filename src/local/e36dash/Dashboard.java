@@ -958,7 +958,7 @@ public final class Dashboard extends Activity implements LocationListener {
                 c.restore();
                 return;
             }
-            label(c, obd2 ? "eDash OBD2" : "E36 eDash", 82, 19, 18, WHITE);
+            label(c, obd2 ? "eDash · OBD2" : "eDash · BMW", 82, 19, 18, WHITE);
             label(c, (demo ? "ДЕМО" : "АВТО") + "    /    " + status, 455, 19, 14, AMBER);
             p.setColor(MUTED);
             p.setTypeface(Typeface.MONOSPACE);

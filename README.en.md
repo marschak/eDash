@@ -1,6 +1,6 @@
 # eDash 2.1
 
-[Русский](README.md)
+[Русский](README.md) · **[Download eDash 2.1 for Android (APK)](https://github.com/marschak/eDash/releases/download/v2.1/eDash.apk)**
 
 Turn an Android 10+ phone or tablet into a digital dashboard. One APK supports two connection modes and 14 landscape layouts. Try the gauges in Demo without connecting a car.
 
@@ -69,6 +69,6 @@ adb install -r build/eDash.apk
 
 The default SDK location is `.build/sdk`. The library defaults to the `usb-serial-for-android-3.9.0` directory under the SDK. Enable USB debugging and authorize the computer on the phone for ADB installation.
 
-Back up `build/debug.keystore` outside Git before cleaning the build directory. With the original signing key, package `local.e36dash` updates E36 eDash in place. The former `local.e36dash.obd2` app remains separate and its settings are not migrated.
+Updates to `local.e36dash` require the same signing key. Back up `build/debug.keystore` outside Git before cleaning the build directory.
 
 See [Android sources](src/local/e36dash) and the separate [E36Diag macOS project](https://github.com/marschak/E36Diag).
