@@ -364,7 +364,7 @@ public final class Dashboard extends Activity implements LocationListener {
     }
 
     private void pollElm(BluetoothDevice device, int token) {
-        int[] pids = {0x0c, 0x0d, 0x0c, 5, 0x0d, 0x11, 0x0c, 0x14, 0x0d, 0x2f};
+        ObdPoll poll = new ObdPoll();
         Thread owner = Thread.currentThread();
         try (BluetoothSocket socket = device.createRfcommSocketToServiceRecord(SPP)) {
             elmSocket = socket;
@@ -378,36 +378,36 @@ public final class Dashboard extends Activity implements LocationListener {
             elm.initialize();
             publish(token, () -> updateStatus("ЭБУ на связи · OBD2"));
             while (session == token && !Thread.currentThread().isInterrupted()) {
-                boolean requested = false;
-                for (int pid : pids) {
-                    if (session != token || Thread.currentThread().isInterrupted()) return;
-                    if (faultRequest.getAndSet(false)) {
-                        String faults = elm.faults();
-                        publish(token, () -> {
-                            updateStatus("ЭБУ на связи · OBD2");
-                            showFaults(faults);
-                        });
-                    }
-                    if (!elm.supports(pid)) continue;
-                    requested = true;
-                    int[] bytes = elm.pid(pid, pid == 0x0c || pid == 0x14 ? 2 : 1);
-                    long time = SystemClock.elapsedRealtime();
+                if (faultRequest.getAndSet(false)) {
+                    String faults = elm.faults();
                     publish(token, () -> {
-                        if (bytes == null) {
-                            obdTimes[pid] = 0;
-                            return;
-                        }
-                        int a = bytes[0];
-                        obdValues[pid] = pid == 0x0c ? (256 * a + bytes[1]) / 4.0
-                                : pid == 5 ? a - 40 : pid == 0x14 ? a / 200.0
-                                : pid == 0x0d ? a : a * 100.0 / 255;
-                        obdTimes[pid] = time;
-                        int[] frame = new int[bytes.length + 1];
-                        System.arraycopy(bytes, 0, frame, 1, bytes.length);
-                        recordFrame(time, String.format(Locale.ROOT, "01 %02X", pid), frame);
+                        updateStatus("ЭБУ на связи · OBD2");
+                        showFaults(faults);
                     });
                 }
-                if (!requested) Thread.sleep(250);
+                int pid = poll.next(SystemClock.elapsedRealtime(), elm::supports);
+                if (pid < 0) {
+                    Thread.sleep(50);
+                    continue;
+                }
+                int[] bytes = elm.pid(pid, pid == 0x0c || pid == 0x14 ? 2 : 1);
+                long time = SystemClock.elapsedRealtime();
+                if (bytes == null) poll.noData(pid, time);
+                publish(token, () -> {
+                    panel.postInvalidateOnAnimation();
+                    if (bytes == null) {
+                        obdTimes[pid] = 0;
+                        return;
+                    }
+                    int a = bytes[0];
+                    obdValues[pid] = pid == 0x0c ? (256 * a + bytes[1]) / 4.0
+                            : pid == 5 ? a - 40 : pid == 0x14 ? a / 200.0
+                            : pid == 0x0d ? a : a * 100.0 / 255;
+                    obdTimes[pid] = time;
+                    int[] frame = new int[bytes.length + 1];
+                    System.arraycopy(bytes, 0, frame, 1, bytes.length);
+                    recordFrame(time, String.format(Locale.ROOT, "01 %02X", pid), frame);
+                });
             }
         } catch (IOException | RuntimeException error) {
             publish(token, () -> {

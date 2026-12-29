@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Set;
 
 final class Elm327 {
+    private final byte[] buffer = new byte[256];
     private final InputStream input;
     private final OutputStream output;
     private boolean can;
@@ -118,13 +119,16 @@ final class Elm327 {
         while (SystemClock.elapsedRealtime() < deadline) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
             if (input.available() == 0) {
-                Thread.sleep(10);
+                Thread.sleep(2);
                 continue;
             }
-            int next = input.read();
-            if (next == '>') return response.toString().toUpperCase(Locale.ROOT);
-            if (next < 0 || response.length() >= 8192) throw new IOException("Некорректный ответ ELM327");
-            response.append((char)next);
+            int count = input.read(buffer);
+            if (count < 0) throw new IOException("Соединение с ELM327 закрыто");
+            for (int i = 0; i < count; i++) {
+                if (buffer[i] == '>') return response.toString().toUpperCase(Locale.ROOT);
+                if (response.length() >= 8192) throw new IOException("Некорректный ответ ELM327");
+                response.append((char)(buffer[i] & 255));
+            }
         }
         throw new IOException("Нет ответа ELM327 · " + request);
     }
